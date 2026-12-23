@@ -795,11 +795,8 @@ static void handleBan() {
 }
 
 // ---------- blocklist swap (shared by upload + remote fetch) ----------
-// A new list is written to /blocklist.new and only replaces the live list after it
-// validates. If the filesystem has room for both, the live list stays in use the whole
-// time (and survives a bad/truncated download). Only when space is short is the live
-// list freed first; then a rejected download leaves the device fail-open (forwarding,
-// no blocking) until the next good update.
+// Stage updates alongside the active list. Never delete the active list to make room:
+// insufficient space, failed writes, and invalid downloads must leave it untouched.
 static void reopenBlocklist() {
   blocklist = LittleFS.open(BLOCKLIST_PATH, "r");
   numHashes = blocklist ? blocklist.size() / HASH_BYTES : 0;
@@ -812,19 +809,15 @@ static size_t fsFree() {
   return LittleFS.totalBytes() - LittleFS.usedBytes();
 #endif
 }
-static bool swapKeptLive = false;                    // live list still open during this swap?
-static void beginBlocklistSwap(size_t expected) {    // expected = incoming size, 0 if unknown
+static bool beginBlocklistSwap(size_t expected, String& why) { // 0 = unknown size
   LittleFS.remove("/blocklist.new");
-  if (!expected && blocklist) expected = blocklist.size();   // unknown: assume similar size
-  swapKeptLive = expected && fsFree() > expected + 16384;     // 16 KB littlefs slack
-  if (!swapKeptLive) {                               // no room for both: free the old list
-    if (blocklist) blocklist.close();
-    numHashes = 0;
-    LittleFS.remove(BLOCKLIST_PATH);
-    LittleFS.remove("/blocklist.time"); blocklistUpdatedAt = 0;
+  size_t freeBytes = fsFree();
+  if (expected && (freeBytes <= 16384 || expected > freeBytes - 16384)) {
+    why = "insufficient filesystem space for both lists; current list kept";
+    return false;
   }
-  Serial.printf("[swap] incoming ~%u B, free %u B -> %s\n", (unsigned)expected, (unsigned)fsFree(),
-                swapKeptLive ? "keeping live list during update" : "freed live list first");
+  Serial.printf("[swap] incoming ~%u B, free %u B; keeping current list\n", (unsigned)expected, (unsigned)freeBytes);
+  return true;
 }
 // Valid = non-empty, whole 5-byte entries, complete (if the size was announced), and
 // strictly ascending. The ordering check rejects HTML error pages, other forks' formats
@@ -836,9 +829,13 @@ static bool validBlocklistFile(const char* path, size_t expectSize, String& why)
   if (!sz || sz % HASH_BYTES) { f.close(); why = "size " + String((unsigned)sz) + " not a multiple of 5"; return false; }
   if (expectSize && sz != expectSize) { f.close(); why = "truncated (" + String((unsigned)sz) + "/" + String((unsigned)expectSize) + " B)"; return false; }
   uint8_t b[HASH_BYTES * 100]; uint64_t prev = 0; bool first = true; size_t idx = 0;
-  while (f.available()) {
-    int n = f.read(b, sizeof(b)); if (n <= 0) break;
-    for (int k = 0; k + HASH_BYTES <= n; k += HASH_BYTES, idx++) {
+  size_t remaining = sz;
+  while (remaining) {
+    size_t requested = remaining < sizeof(b) ? remaining : sizeof(b);
+    int n = f.read(b, requested);
+    if (n != (int)requested) { f.close(); why = "blocklist read failed"; return false; }
+    remaining -= requested;
+    for (int k = 0; k < n; k += HASH_BYTES, idx++) {
       uint64_t v = unpackHash(b + k);
       if (!first && v <= prev) { f.close(); why = "not a sorted blocklist (entry " + String((unsigned)idx) + ")"; return false; }
       prev = v; first = false;
@@ -849,23 +846,30 @@ static bool validBlocklistFile(const char* path, size_t expectSize, String& why)
 static bool commitNewBlocklist(size_t expectSize, String& why) {   // /blocklist.new -> live
   bool ok = validBlocklistFile("/blocklist.new", expectSize, why);
   if (ok) {
+    // A stale timestamp must never describe a newly installed blocklist.
+    if (LittleFS.exists("/blocklist.time") && !LittleFS.remove("/blocklist.time")) {
+      why = "cannot clear update timestamp; current list kept";
+      LittleFS.remove("/blocklist.new");
+      return false;
+    }
+    blocklistUpdatedAt = 0;
     if (blocklist) blocklist.close();
-    LittleFS.remove("/blocklist.time"); blocklistUpdatedAt = 0;
-    LittleFS.remove(BLOCKLIST_PATH);
+    // LittleFS rename replaces the destination atomically; do not remove it first.
     if (!LittleFS.rename("/blocklist.new", BLOCKLIST_PATH)) { why = "rename failed"; ok = false; }
     if (ok) saveBlocklistTimestamp();
-    else { LittleFS.remove("/blocklist.time"); blocklistUpdatedAt = 0; }
   } else {
     LittleFS.remove("/blocklist.new");
-    Serial.printf("[swap] rejected: %s%s\n", why.c_str(), swapKeptLive ? " (kept current list)" : "");
-    if (swapKeptLive) return false;                  // live list never left; nothing to reopen
+    Serial.printf("[swap] rejected: %s (kept current list)\n", why.c_str());
+    return false;
   }
+  if (!ok) LittleFS.remove("/blocklist.new");
   reopenBlocklist();
   return ok;
 }
 
 // ---------- OTA blocklist update (browser upload) ----------
 static bool upOk = false;
+static bool upWriting = false;
 static String upWhy;
 static bool upAuthOk = false;
 static File upFile;
@@ -879,27 +883,36 @@ static void handleUpload() {
     case UPLOAD_FILE_START:
       upAuthOk = web.header(CSRF_HEADER) == CSRF_VALUE && web.authenticate(WEB_USER, WEB_PASS);
       if (!upAuthOk) { Serial.println("[ota] blocklist upload: auth/CSRF check failed"); break; }
+  upOk = false; upWriting = false; upWhy = "";
 #if defined(ESP8266)
-      upOk = false; beginBlocklistSwap(0);            // size unknown here: estimated from the live list
+  if (!beginBlocklistSwap(0, upWhy)) break;       // multipart file size unknown
 #else
-      upOk = false; beginBlocklistSwap(web.clientContentLength());
+  if (!beginBlocklistSwap(web.clientContentLength(), upWhy)) break;
 #endif
-      upFile = LittleFS.open("/blocklist.new", "w");
+  upFile = LittleFS.open("/blocklist.new", "w");
+  if (!upFile) { upWhy = "cannot create temporary blocklist; current list kept"; break; }
+  upWriting = true;
       Serial.printf("[ota] receiving %s\n", u.filename.c_str());
       break;
     case UPLOAD_FILE_WRITE:
-      if (upAuthOk && upFile) upFile.write(u.buf, u.currentSize);
+      if (upAuthOk && upWriting && upFile.write(u.buf, u.currentSize) != u.currentSize) {
+        upWriting = false; upWhy = "write failed or filesystem full; current list kept";
+        upFile.close(); LittleFS.remove("/blocklist.new");
+      }
       break;
     case UPLOAD_FILE_END:
       if (!upAuthOk) break;
-      if (upFile) upFile.close();
-      upOk = commitNewBlocklist(0, upWhy);
+      if (upWriting) {
+        upFile.close(); upWriting = false;
+        upOk = commitNewBlocklist(u.totalSize, upWhy);
+      }
       Serial.printf("[ota] %s -> %u domains\n", upOk ? "OK" : "REJECTED", numHashes);
       break;
     case UPLOAD_FILE_ABORTED:
       if (!upAuthOk) break;
       if (upFile) upFile.close();
-      LittleFS.remove("/blocklist.new"); if (!swapKeptLive) reopenBlocklist();
+      upWriting = false; upOk = false; upWhy = "upload aborted; current list kept";
+      LittleFS.remove("/blocklist.new");
       Serial.println("[ota] aborted");
       break;
   }
@@ -947,20 +960,24 @@ static bool fetchBlocklist(String url) {
   }
   if (code != HTTP_CODE_OK) { http.end(); updateStatus = "HTTPS fetch failed (" + String(code) + "); check CA, clock, and server"; Serial.printf("[remote] %s\n", updateStatus.c_str()); return false; }
   int len = http.getSize();
-  beginBlocklistSwap(len > 0 ? (size_t)len : 0);
+  // Without a known length, a dropped connection can look like a complete sorted list.
+  if (len <= 0) { http.end(); updateStatus = "content length required; current list kept"; return false; }
+  String why;
+  if (!beginBlocklistSwap((size_t)len, why)) { http.end(); updateStatus = why; return false; }
   File f = LittleFS.open("/blocklist.new", "w");
-  if (!f) { http.end(); updateStatus = "fs open failed"; if (!swapKeptLive) reopenBlocklist(); return false; }
+  if (!f) { http.end(); updateStatus = "fs open failed; current list kept"; return false; }
   WiFiClient* stream = http.getStreamPtr(); uint8_t b[1024]; size_t total = 0; uint32_t idle = millis();
+  bool writeOk = true;
   while (http.connected() && (len < 0 || (int)total < len)) {
     size_t avail = stream->available();
-    if (avail) { int n = stream->readBytes(b, avail > sizeof(b) ? sizeof(b) : avail); if (n > 0) { f.write(b, n); total += n; idle = millis(); } }
+    if (avail) { int n = stream->readBytes(b, avail > sizeof(b) ? sizeof(b) : avail); if (n > 0) { if (f.write(b, n) != (size_t)n) { writeOk = false; break; } total += n; idle = millis(); } }
     else { if (millis() - idle > 15000) break; delay(2); }
   }
   f.close(); http.end();
-  String why;
-  bool ok = commitNewBlocklist(len > 0 ? (size_t)len : 0, why);
+  if (!writeOk) { LittleFS.remove("/blocklist.new"); updateStatus = "write failed or filesystem full; current list kept"; return false; }
+  bool ok = commitNewBlocklist((size_t)len, why);
   updateStatus = ok ? ("ok: " + String(numHashes) + " domains")
-                    : ("rejected: " + why + (swapKeptLive ? " (kept current list)" : ""));
+                    : ("rejected: " + why + " (current list kept)");
   Serial.printf("[remote] %s\n", updateStatus.c_str());
   return ok;
 }

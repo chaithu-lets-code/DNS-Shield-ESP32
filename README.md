@@ -20,7 +20,7 @@ DNS filtering cannot reliably remove first-party ads, YouTube ads, or cosmetic p
 
 ### Proposed roadmap
 
-1. Make updates safer: retain the active blocklist on failed updates and improve firmware upload diagnostics.
+1. Make updates safer: test blocklist recovery on hardware and improve firmware upload diagnostics.
 2. Expand privacy controls: optional query-log filters and clear retention settings within the memory budget.
 3. Improve DNS management: allowlist controls, clearer troubleshooting, and configurable listening/network settings.
 4. Explore a larger-blocklist partition layout, clearly documenting the tradeoff with firmware OTA updates.
@@ -156,7 +156,8 @@ open. Same printing notes as above.
 
 This guide is for a **classic ESP32 DevKit / WROOM with 4 MB flash**. An ESP32-C3
 or ESP8266 needs its own PlatformIO environment and firmware; the images are not
-interchangeable. Follow the steps in order for a new installation.
+interchangeable. Follow the steps in order for a new installation. For other boards,
+use the [board-specific commands](#other-boards-esp32-c3-and-esp8266).
 
 > **Already using DNS Shield?** Jump to [Update an existing ESP32](#update-an-existing-esp32).
 > Uploading a filesystem replaces the current blocklist and other stored files.
@@ -230,7 +231,9 @@ holding **BOOT** while the upload starts.
 ### Step 5: Connect the ESP32 to Wi-Fi
 
 1. After the ESP32 starts, look for a Wi-Fi hotspot named **C3-AdBlock-XXXX**.
-2. Connect to it and open the setup page if it does not appear automatically.
+2. Connect to it. If the setup page does not appear automatically, open
+  **http://192.168.4.1** while still connected to the setup hotspot. If that
+  address does not work, check the setup address printed in the serial monitor.
 3. Select your normal Wi-Fi network, enter its password, and save. The ESP32 will
   restart and connect. The setup hotspot is open, so use it in a trusted place.
 4. Reconnect your phone or computer to the normal Wi-Fi network.
@@ -257,6 +260,44 @@ your router or a test device to use the ESP32's reachable IP as DNS, then check
 the dashboard's **Request activity**. A DHCP address can change; for a reliable
 DNS address, reserve the device's address on the router or configure a suitable
 static address. Dashboard HTTP and DNS are unencrypted; use a trusted network.
+
+![DNS Shield dashboard preview showing example statistics](docs/dashboard-preview.png)
+
+*Dashboard preview with fictional sample data; values on your device will differ.*
+
+### Other boards: ESP32-C3 and ESP8266
+
+Follow the same password and Wi-Fi setup steps above, but use the matching commands
+below in place of the classic ESP32 commands. These target 4 MB boards. Check your
+board model before flashing; firmware binaries are **not interchangeable**.
+
+**ESP32-C3** (such as C3 SuperMini):
+
+```bash
+pio run -e c3
+python3 tools/build_blocklist.py data/blocklist.bin
+pio run -e c3 -t upload
+pio run -e c3 -t uploadfs
+pio device monitor -e c3
+```
+
+**ESP8266** (NodeMCU / D1 mini):
+
+```bash
+pio run -e esp8266
+python3 tools/build_blocklist.py data/blocklist.bin
+pio run -e esp8266 -t upload
+pio run -e esp8266 -t uploadfs
+pio device monitor -e esp8266
+```
+
+Only run `uploadfs` for a new installation or when intentionally replacing all
+filesystem data; it erases the existing blocklist and saved files. Check the existing
+partition layout before flashing an already-used device. The ESP8266 has a smaller
+filesystem, so a large generated blocklist may not fit. For a dashboard firmware
+update, select the matching `.pio/build/c3/firmware.bin` or
+`.pio/build/esp8266/firmware.bin`, not another board's image. The existing browser
+installer has not been verified for this fork; use PlatformIO instead.
 
 ### Update an existing ESP32
 
@@ -331,8 +372,11 @@ installations must configure trusted CAs before automatic downloads will work.
 **Blocklist health** shows installed bytes and the last successful upload or remote
 update when the clock was synchronized. A list is marked outdated after 30 days;
 preinstalled lists and updates made before time synchronization show an unknown age.
-If the filesystem lacks room for both versions, an update may remove the old list
-before download completes; a failed update can therefore leave no blocking list.
+Updates stage and validate the new file before replacing the active list. If the
+filesystem cannot hold both lists, the update is rejected and the current list is
+kept; use a smaller list or free space and retry. This protection applies to dashboard
+uploads and remote fetches, not `uploadfs` or a factory reset. Power-loss recovery
+and filesystem replacement should still be verified on each target device.
 
 **Recent DNS queries** is optional and disabled after every restart. When enabled it
 keeps at most eight normalized domain names in RAM, without client IPs; clear removes
