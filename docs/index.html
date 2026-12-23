@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DNS Shield — installer unavailable</title>
+<meta name="description" content="DNS Shield for ESP32. The inherited browser installer is not available for this fork.">
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { font: 16px/1.6 system-ui, -apple-system, sans-serif; margin: 0; background: #0d1117; color: #c9d1d9; }
+  .wrap { max-width: 640px; margin: 0 auto; padding: 48px 20px 80px; }
+  h1 { font-size: 30px; margin: 0 0 6px; }
+  h1 .g { color: #3fb950; }
+  .price { color: #ffd400; font-weight: 700; }
+  .sub { color: #8b949e; margin: 0 0 28px; }
+  .card { background: #161b22; border: 1px solid #30363d; border-radius: 12px; padding: 22px; margin: 18px 0; }
+  ol { padding-left: 20px; } li { margin: 6px 0; }
+  esp-web-install-button { --esp-tools-button-color: #000; --esp-tools-button-background-color: #3fb950; }
+  esp-web-install-button[install-unsupported] { display: none; }
+  .unsupported { display: none; color: #f85149; }
+  esp-web-install-button[install-unsupported] ~ .unsupported { display: block; }
+  a { color: #58a6ff; }
+  .note { color: #8b949e; font-size: 14px; }
+  code { background: #21262d; padding: 1px 6px; border-radius: 5px; }
+  .flags { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 10px; }
+  .flag { background: #21262d; border-radius: 6px; padding: 4px 10px; font-size: 13px; color: #8b949e; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>🛡️ <span class="g">DNS Shield</span></h1>
+  <p class="sub">Network-wide DNS filtering for ESP32 devices.</p>
+
+  <div class="card" style="text-align:center">
+    <b>Browser installer unavailable</b>
+    <p>The inherited installer has not been built or tested for this fork. Follow the project README to build the correct firmware for your board instead.</p>
+  </div>
+
+  <div class="card">
+    <b>Important</b>
+    <p>ESP32, ESP32-C3 and ESP8266 firmware images are not interchangeable. Flashing the wrong image may fail. Back up your device settings before repartitioning or reflashing.</p>
+  </div>
+
+  <p class="note">
+    Based on <a href="https://github.com/M-Abozaid/esp32-c3-adblock">esp32-c3-adblock</a> by Zed and contributors (MIT). Consult this fork's repository for its current source and documentation.
+  </p>
+</div>
+</body>
+</html>
