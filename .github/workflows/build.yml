@@ -56,3 +56,5 @@ jobs:
         run: sh tools/test_dns_host.sh
       - name: Blocklist swap regression checks
         run: sh tools/test_blocklist_swap.sh
+      - name: Wi-Fi IP configuration checks
+        run: sh tools/test_wifi_address.sh

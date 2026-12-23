@@ -34,6 +34,7 @@
 #endif
 #include "secrets.h"   // WIFI_SSID / WIFI_PASS — used only as a FALLBACK if no creds
                        // have been provisioned via the captive portal (copy secrets.example.h)
+#include "wifi_ip_config.h" // installation-time DHCP / per-SSID static IP selection
 
 // ---- config ----
 #ifndef UPSTREAM_IP
@@ -1046,13 +1047,9 @@ static bool connectNetwork(const char* ssid, const char* pass, unsigned timeoutM
   Serial.printf("WiFi: connecting to \"%s\"\n", ssid);
   WiFi.mode(WIFI_STA); WiFi.setSleep(false);
   WiFi.disconnect();
-  if (WIFI_SSID && strcmp(ssid, WIFI_SSID) == 0) {
-    IPAddress ip(192, 168, 1, 30), gateway(192, 168, 1, 1);
-    IPAddress subnet(255, 255, 255, 0), dns(9, 9, 9, 9);
-    if (!WiFi.config(ip, gateway, subnet, dns)) return false;
-  } else {
-    IPAddress dhcp(0, 0, 0, 0);
-    if (!WiFi.config(dhcp, dhcp, dhcp)) return false;
+  if (!configureWifiAddress(ssid)) {
+    Serial.println("WiFi: invalid or rejected IP settings; check static IP configuration");
+    return false;
   }
   WiFi.begin(ssid, pass);
 #if defined(WIFI_TX_POWER) && !defined(ESP8266)

@@ -30,7 +30,7 @@ DNS filtering cannot reliably remove first-party ads, YouTube ads, or cosmetic p
 ### Before publishing or flashing
 
 - Never commit real Wi-Fi, dashboard, or OTA credentials. The local secrets file is ignored; publishing an existing Git history still requires checking every prior commit for secrets.
-- The classic ESP32 Wi-Fi code currently assigns **192.168.1.30** when connecting to the compiled-in SSID. This is a local-network-specific setting, not a universal default; review `connectNetwork()` before using it elsewhere. Other networks use DHCP.
+- Wi-Fi uses DHCP by default. An optional static address can be configured at installation for one chosen Wi-Fi network; check the network settings before flashing.
 - The current Git `origin` may still point to the upstream repository. Check it and configure your own repository before pushing; no remote has been changed automatically.
 - The included browser-installer files are inherited and not validated for this fork; do not use them to flash devices without rebuilding and testing their artifacts.
 
@@ -183,11 +183,32 @@ use the [board-specific commands](#other-boards-esp32-c3-and-esp8266).
   Compiled firmware contains the configured dashboard and OTA passwords, as well
   as any compiled-in Wi-Fi credentials, so keep that firmware image private too.
 
-If you instead put a Wi-Fi name in `WIFI_SSID`, review the static IP configuration
-in `connectNetwork()` in `src/main.cpp` before building. This fork uses
-`192.168.1.30`, gateway `192.168.1.1`, and subnet `255.255.255.0` for that
-compiled-in network. They must match your network, and the address must not be in
-use. Other saved networks use DHCP.
+### Choose the IP address (before building)
+
+In `secrets.h`, choose **one** option:
+
+- **No static IP:** Leave `WIFI_STATIC_ENABLED` set to `0`. The router assigns
+  an address using DHCP. For a stable DNS address, reserve that address for the
+  ESP32 in the router's DHCP settings.
+- **Yes, static IP:** Set `WIFI_STATIC_ENABLED` to `1`, then fill in
+  `WIFI_STATIC_SSID`, `WIFI_STATIC_ADDRESS`, `WIFI_STATIC_GATEWAY`,
+  `WIFI_STATIC_SUBNET`, and `WIFI_STATIC_DNS` between their quotation marks. Enter
+  the exact Wi-Fi name in `WIFI_STATIC_SSID`, even if you will enter the password
+  later in the setup portal. For example, on a `192.168.0.x` network a router
+  might use gateway `192.168.0.1` and subnet `255.255.255.0`; your network may
+  differ. Choose an unused address outside the router's DHCP pool, and use a
+  reachable DNS server for `WIFI_STATIC_DNS`.
+
+Static settings apply **only** to the named Wi-Fi network; other saved networks
+use DHCP. Incorrect static settings can make the ESP32 unreachable. If it cannot
+connect, its setup hotspot appears; correct the file, rebuild, and upload the new
+firmware. These options are build-time settings, not fields in the Wi-Fi portal.
+
+**Upgrading an existing device:** This version defaults to DHCP when these settings
+are absent, including with an older `secrets.h`. If your router relies on a fixed
+ESP32 DNS address, configure your existing static settings before building or reserve
+the address in your router. Confirm the settings before flashing; otherwise DNS
+service may be interrupted.
 
 ### Step 3: Build the firmware and blocklist
 
